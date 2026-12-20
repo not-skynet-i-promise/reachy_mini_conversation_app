@@ -236,8 +236,9 @@ speech backend through a loopback websocket, for example
 `ws://127.0.0.1:8765/v1/realtime`. The profile uses only its built-in local tools.
 Facts are stored in the owner-only `private_memory/` directory under the app
 instance. Each new session includes the newest facts within a 4 KiB prompt
-limit. Private conversations suppress app transcript logs and transcript RPC
-notifications. Verify the local backend's logging before private use.
+limit. Speak through the robot microphone. Private mode suppresses app
+transcript logs and disables transcript notifications and text input over RPC.
+Verify the local backend's logging before private use.
 Restart with the variable unset to return to the ordinary profile.
 
 ## Creating and adding tools

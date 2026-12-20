@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 from reachy_mini_conversation_app.config import config, get_hf_connection_selection, set_custom_profile
+from reachy_mini_conversation_app.console import LocalStream
 from reachy_mini_conversation_app.huggingface_realtime import HuggingFaceRealtimeHandler
 from reachy_mini_conversation_app.memory import add_memory_fact
 from reachy_mini_conversation_app.tools.core_tools import (
@@ -70,6 +71,9 @@ async def main():
         logging.basicConfig(level=logging.INFO)
         error = type('BackendError', (), {'message': marker, 'code': marker})()
         await handler._handle_realtime_error(error)
+        stream = LocalStream(handler, MagicMock())
+        stream._set_backend_connection_state('disconnected', ConnectionError(marker))
+        assert stream._backend_connection_status()['backend_error'] == 'ConnectionError'
         assert marker not in new_session()['instructions']
         result = await dispatch_tool_call('remember', '{"fact": "' + marker + '"}', deps)
         assert result['saved'] == marker
