@@ -3,7 +3,7 @@
 import logging
 from pathlib import Path
 
-from reachy_mini_conversation_app.config import config, get_default_voice
+from reachy_mini_conversation_app.config import PRIVATE_MEMORY_URL, PRIVATE_MEMORY_PROFILE, config, get_default_voice
 from reachy_mini_conversation_app.memory import format_memory_for_prompt
 from reachy_mini_conversation_app.profile_store import (
     DEFAULT_PROFILE_NAME,
@@ -46,6 +46,8 @@ def get_session_instructions(instance_path: str | Path | None = None) -> str:
     if not instructions:
         raise RuntimeError("Default profile has no usable instructions")
 
+    if profile_name == PRIVATE_MEMORY_PROFILE and not PRIVATE_MEMORY_URL:
+        return instructions
     memory_prompt = format_memory_for_prompt(instance_path)
     if memory_prompt:
         return f"{memory_prompt}\n\n{instructions}"

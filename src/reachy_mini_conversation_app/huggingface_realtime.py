@@ -992,19 +992,12 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
                         args_json_str = getattr(event, "arguments", None)
                         call_id: str = str(getattr(event, "call_id", uuid.uuid4()))
 
-                        logger.info(
-                            "Tool call received — tool_name=%r, call_id=%s, args=%s",
-                            tool_name,
-                            call_id,
-                            args_json_str,
-                        )
+                        logger.info("Tool call received — tool_name=%r, call_id=%s", tool_name, call_id)
 
                         if not isinstance(tool_name, str) or not isinstance(args_json_str, str):
                             logger.error(
-                                "Invalid tool call: tool_name=%s (type=%s), args=%s (type=%s), call_id=%s",
-                                tool_name,
+                                "Invalid tool call: name type=%s, arguments type=%s, call_id=%s",
                                 type(tool_name).__name__,
-                                args_json_str,
                                 type(args_json_str).__name__,
                                 call_id,
                             )

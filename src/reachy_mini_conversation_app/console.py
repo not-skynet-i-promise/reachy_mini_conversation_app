@@ -22,6 +22,7 @@ from reachy_mini.media.media_manager import MediaBackend
 from reachy_mini_conversation_app.config import (
     HF_BACKEND,
     LOCKED_PROFILE,
+    PRIVATE_MEMORY_URL,
     HF_REALTIME_WS_URL_ENV,
     HF_LOCAL_CONNECTION_MODE,
     HF_DEPLOYED_CONNECTION_MODE,
@@ -176,7 +177,7 @@ class LocalStream:
 
     def _dispatch_transcript(self, role: str, text: str, final: bool) -> None:
         """Push a conversation.transcript notification to JSON-RPC clients."""
-        if self._rpc is not None:
+        if self._rpc is not None and not PRIVATE_MEMORY_URL:
             self._rpc.broadcast_threadsafe(
                 "conversation.transcript",
                 {"role": role, "text": text, "final": final},
@@ -716,6 +717,8 @@ class LocalStream:
         @rpc.method("backend.config")  # type: ignore[untyped-decorator]
         def _rpc_backend_config(params: dict[str, object]) -> dict[str, object]:
             self._require_live_settings()
+            if PRIVATE_MEMORY_URL:
+                raise JsonRpcError("The private memory backend is locked", reason="backend_locked")
             hf_selection = get_hf_connection_selection()
             hf_mode = str(params.get("hf_mode") or hf_selection.mode).strip().lower()
             if hf_mode == HF_LOCAL_CONNECTION_MODE:
@@ -1080,6 +1083,8 @@ class LocalStream:
             if self._phase != "active" or handler is not self.handler:
                 continue
             if isinstance(handler_output, AdditionalOutputs):
+                if PRIVATE_MEMORY_URL:
+                    continue
                 for msg in handler_output.args:
                     content = msg.get("content", "")
                     if isinstance(content, str):

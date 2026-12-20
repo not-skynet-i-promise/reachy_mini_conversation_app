@@ -1,7 +1,7 @@
 import logging
 from typing import Any
 
-from reachy_mini_conversation_app.memory import forget_memory_fact
+from reachy_mini_conversation_app.memory import forget_memory_fact, session_memory_directory
 from reachy_mini_conversation_app.tools.core_tools import Tool, ToolDependencies
 
 
@@ -36,9 +36,9 @@ class Forget(Tool):
             logger.warning("forget: empty query")
             return {"error": "query must be a non-empty string"}
 
-        result = forget_memory_fact(deps.instance_path, query=query)
+        result = forget_memory_fact(session_memory_directory(deps.instance_path), query=query)
         if result.removed is None:
-            logger.info("Tool call: forget query=%s no_match", query[:120])
+            logger.info("Tool call: forget found no match")
             return {"error": f'no memory matched "{query}"; nothing was removed'}
 
         response: dict[str, Any] = {
@@ -48,5 +48,5 @@ class Forget(Tool):
         if len(result.candidates) > 1:
             response["other_matches"] = [fact.text for fact in result.candidates[1:]]
 
-        logger.info("Tool call: forget query=%s removed=%s", query[:120], result.removed.text[:120])
+        logger.info("Tool call: forget removed a fact")
         return response

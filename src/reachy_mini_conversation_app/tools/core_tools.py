@@ -13,11 +13,16 @@ from pathlib import Path
 from dataclasses import dataclass
 
 from reachy_mini import ReachyMini
-from reachy_mini_conversation_app.config import config, list_tool_module_names
+from reachy_mini_conversation_app.config import (
+    PRIVATE_MEMORY_URL,
+    PRIVATE_MEMORY_PROFILE,
+    config,
+    list_tool_module_names,
+)
 from reachy_mini_conversation_app.mcp_client import McpToolTimeoutError, McpToolInvocationError
 from reachy_mini_conversation_app.tool_spaces import build_remote_client, read_installed_tool_spaces
 from reachy_mini_conversation_app.profile_store import DEFAULT_PROFILE_NAME
-from reachy_mini_conversation_app.profile_toolsets import read_profile_tool_names
+from reachy_mini_conversation_app.profile_toolsets import read_profile_tool_names, read_profile_default_tool_names
 from reachy_mini_conversation_app.tools.tool_constants import SystemTool
 
 
@@ -96,6 +101,7 @@ _LOADED_TOOL_CLASS_CACHE: Dict[tuple[str, str], List[type[Tool]]] = {}
 _REMOTE_TOOL_RETRY_DELAY_S = 0.25
 _TOOLS_LOCK = threading.RLock()
 _EXTERNAL_TOOL_MODULE_NAMESPACE = "reachy_mini_conversation_app._external_tools"
+_PRIVATE_TOOLS = {"camera", "go_to_sleep", "head_tracking", "remember", "forget"}
 
 
 class RemoteMcpTool(Tool):
@@ -295,7 +301,15 @@ def _tool_registry_signature(instance_path: str | Path | None) -> tuple[str, str
 # Registry & specs (dynamic)
 def _read_profile_tool_names(instance_path: str | Path | None) -> list[str]:
     """Read enabled tool names from the active profile's effective toolset."""
+    if PRIVATE_MEMORY_URL:
+        tool_names = read_profile_default_tool_names(PRIVATE_MEMORY_PROFILE)
+        if set(tool_names) != _PRIVATE_TOOLS:
+            raise RuntimeError("The private memory profile requires its built-in local tools.")
+        return [*tool_names, *(tool.value for tool in SystemTool)]
+
     profile = config.REACHY_MINI_CUSTOM_PROFILE or DEFAULT_PROFILE_NAME
+    if profile == PRIVATE_MEMORY_PROFILE:
+        return [tool.value for tool in SystemTool]
     logger.info("Loading tools for profile: %s", profile)
     try:
         tool_names = read_profile_tool_names(profile, instance_path)
@@ -379,7 +393,7 @@ def _load_enabled_tools(tool_names: list[str], remote_tool_names: set[str]) -> L
             source, tool_classes, reused_cache = _try_load_tool_classes(
                 tool_name,
                 module_path=shared_module_path,
-                fallback_directory=config.TOOLS_DIRECTORY,
+                fallback_directory=None if PRIVATE_MEMORY_URL else config.TOOLS_DIRECTORY,
                 file_subpath=f"{tool_name}.py",
             )
             loaded_tool_classes.extend(tool_classes)
@@ -422,7 +436,7 @@ def initialize_tools(instance_path: str | Path | None = None, *, force: bool = F
             logger.info("Reloading tool registry for active profile/configuration change.")
 
         tool_names = _read_profile_tool_names(effective_instance_path)
-        remote_tools = _resolve_remote_tools(tool_names, effective_instance_path)
+        remote_tools = [] if PRIVATE_MEMORY_URL else _resolve_remote_tools(tool_names, effective_instance_path)
         remote_tool_names = {tool.name for tool in remote_tools}
         loaded_tool_classes = _load_enabled_tools(tool_names, remote_tool_names)
         tools = _build_tool_registry(
@@ -457,7 +471,7 @@ def _safe_load_obj(args_json: str) -> Dict[str, Any]:
         parsed_args = json.loads(args_json or "{}")
         return parsed_args if isinstance(parsed_args, dict) else {}
     except Exception:
-        logger.warning("bad args_json=%r", args_json)
+        logger.warning("Invalid tool argument JSON")
         return {}
 
 

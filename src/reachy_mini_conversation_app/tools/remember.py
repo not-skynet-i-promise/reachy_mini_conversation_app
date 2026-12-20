@@ -1,7 +1,7 @@
 import logging
 from typing import Any
 
-from reachy_mini_conversation_app.memory import add_memory_fact
+from reachy_mini_conversation_app.memory import add_memory_fact, session_memory_directory
 from reachy_mini_conversation_app.tools.core_tools import Tool, ToolDependencies
 
 
@@ -40,9 +40,9 @@ class Remember(Tool):
             logger.warning("remember: empty fact")
             return {"error": "fact must be a non-empty string"}
 
-        stored = add_memory_fact(deps.instance_path, fact)
+        stored = add_memory_fact(session_memory_directory(deps.instance_path), fact)
         if stored is None:
             return {"error": "fact was empty or invalid; nothing was saved"}
 
-        logger.info("Tool call: remember fact=%s", stored.text[:120])
+        logger.info("Tool call: remember saved a fact")
         return {"saved": stored.text, "memory_id": stored.id}

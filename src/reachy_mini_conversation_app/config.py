@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 from dataclasses import dataclass
 from urllib.parse import urlsplit, parse_qsl, urlunsplit
+from urllib.request import getproxies, proxy_bypass
 from importlib.resources import files
 
 from dotenv import find_dotenv, load_dotenv
@@ -12,7 +13,9 @@ from dotenv import find_dotenv, load_dotenv
 
 # Locked profile: set to a profile name (e.g., "astronomer") to lock the app
 # to that profile and disable all profile switching. Leave as None for normal behavior.
-LOCKED_PROFILE: str | None = None
+PRIVATE_MEMORY_PROFILE = "private_memory"
+PRIVATE_MEMORY_URL = os.getenv("REACHY_MINI_PRIVATE_MEMORY_URL", "").strip()
+LOCKED_PROFILE: str | None = PRIVATE_MEMORY_PROFILE if PRIVATE_MEMORY_URL else None
 PROJECT_ROOT = Path(__file__).parents[2].resolve()
 
 
@@ -352,7 +355,7 @@ class Config:
     )
 
     # Filesystem root containing profile directories, not a Python import path.
-    _profiles_directory_env = os.getenv("REACHY_MINI_EXTERNAL_PROFILES_DIRECTORY")
+    _profiles_directory_env = None if PRIVATE_MEMORY_URL else os.getenv("REACHY_MINI_EXTERNAL_PROFILES_DIRECTORY")
     PROFILES_DIRECTORY = Path(_profiles_directory_env) if _profiles_directory_env else DEFAULT_PROFILES_DIRECTORY
     INSTANCE_PATH: Path | None = None  # set at startup; writable home for UI-created profiles
     _tools_directory_env = os.getenv("REACHY_MINI_EXTERNAL_TOOLS_DIRECTORY")
@@ -421,7 +424,7 @@ config = Config()
 def refresh_runtime_config_from_env() -> None:
     """Refresh mutable runtime config fields from the current environment."""
     _warn_on_obsolete_backend_env()
-    profiles_directory_env = os.getenv("REACHY_MINI_EXTERNAL_PROFILES_DIRECTORY")
+    profiles_directory_env = None if PRIVATE_MEMORY_URL else os.getenv("REACHY_MINI_EXTERNAL_PROFILES_DIRECTORY")
     profiles_directory = Path(profiles_directory_env) if profiles_directory_env else DEFAULT_PROFILES_DIRECTORY
     custom_profile = LOCKED_PROFILE or os.getenv("REACHY_MINI_CUSTOM_PROFILE")
     _validate_profile_selection(profiles_directory, custom_profile)
@@ -462,12 +465,29 @@ def get_hf_session_url() -> str | None:
 
 def get_hf_direct_ws_url() -> str | None:
     """Return the configured direct Hugging Face realtime URL, if any."""
+    if PRIVATE_MEMORY_URL:
+        target = urlsplit(PRIVATE_MEMORY_URL)
+        if (
+            target.scheme != "ws"
+            or target.hostname not in {"127.0.0.1", "::1"}
+            or not target.port
+            or target.username is not None
+            or target.query
+            or target.fragment
+            or (getproxies() and not proxy_bypass(target.netloc))
+        ):
+            raise RuntimeError("Private memory requires a direct, unproxied loopback websocket with an explicit port.")
+        return PRIVATE_MEMORY_URL
     value = (getattr(config, "HF_REALTIME_WS_URL", None) or "").strip()
     return value or None
 
 
 def get_hf_connection_selection() -> HFConnectionSelection:
     """Resolve the selected Hugging Face connection mode and whether it is usable."""
+    if PRIVATE_MEMORY_URL:
+        return HFConnectionSelection(
+            mode=HF_LOCAL_CONNECTION_MODE, has_target=True, direct_ws_url=get_hf_direct_ws_url()
+        )
     session_url = get_hf_session_url()
     direct_ws_url = get_hf_direct_ws_url()
     mode = _normalize_hf_connection_mode(getattr(config, "HF_REALTIME_CONNECTION_MODE", None))
