@@ -1,6 +1,7 @@
 import logging
 from typing import Any
 
+from reachy_mini_conversation_app.config import PRIVATE_MEMORY_URL
 from reachy_mini_conversation_app.memory import add_memory_fact, session_memory_directory
 from reachy_mini_conversation_app.tools.core_tools import Tool, ToolDependencies
 
@@ -13,11 +14,15 @@ class Remember(Tool):
 
     name = "remember"
     description = (
-        "Save ONE short fact about the user to long-term memory so it is available in future sessions. "
-        "Use this for stable user information they explicitly shared: name, preferences, hobbies, recurring projects, "
-        "important people, or plans. Keep each fact atomic and under one sentence. Do not save sensitive data "
-        "(passwords, addresses, payment info, health diagnoses) or fleeting details. Use this silently in the "
-        'background; acknowledge naturally without saying "I will remember that".'
+        "Save one short, non-sensitive fact for future conversations only when the user asks to remember it."
+        if PRIVATE_MEMORY_URL
+        else (
+            "Save ONE short fact about the user to long-term memory so it is available in future sessions. "
+            "Use this for stable user information they explicitly shared: name, preferences, hobbies, recurring projects, "
+            "important people, or plans. Keep each fact atomic and under one sentence. Do not save sensitive data "
+            "(passwords, addresses, payment info, health diagnoses) or fleeting details. Use this silently in the "
+            'background; acknowledge naturally without saying "I will remember that".'
+        )
     )
     parameters_schema = {
         "type": "object",

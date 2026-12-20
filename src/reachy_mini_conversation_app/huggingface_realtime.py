@@ -28,6 +28,7 @@ from openai.types.realtime.realtime_audio_input_turn_detection_param import Serv
 
 from reachy_mini_conversation_app.tools import core_tools
 from reachy_mini_conversation_app.config import (
+    PRIVATE_MEMORY_URL,
     HF_LOCAL_CONNECTION_MODE,
     config,
     get_default_voice,
@@ -284,8 +285,13 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
             self._response_started_or_rejected_event.set()
             logger.debug("response.create rejected; worker will retry after active response finishes")
         elif rejects_pending_create:
-            logger.error("response.create rejected [%s]: %s; closing realtime session", code, msg)
+            if PRIVATE_MEMORY_URL:
+                logger.error("response.create rejected; closing private realtime session")
+            else:
+                logger.error("response.create rejected [%s]: %s; closing realtime session", code, msg)
             await self._close_failed_connection()
+        elif PRIVATE_MEMORY_URL:
+            logger.error("Private realtime backend returned an error")
         else:
             logger.error("Realtime error [%s]: %s (raw=%s)", code, msg, error)
 
@@ -816,6 +822,14 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
         connect_kwargs: dict[str, Any] = {}
         if self._realtime_connect_query:
             connect_kwargs["extra_query"] = self._realtime_connect_query
+        if PRIVATE_MEMORY_URL:
+            approved = parse_hf_realtime_url(PRIVATE_MEMORY_URL)
+            # Explicit host and port also prevent cross-origin redirects in websockets.
+            connect_kwargs["websocket_connection_options"] = {
+                "host": approved.host,
+                "port": approved.port,
+                "proxy": None,
+            }
         async with self.client.realtime.connect(**connect_kwargs) as conn:
             if self._shutting_down:
                 return
@@ -958,7 +972,10 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
                         self.deps.movement_manager.set_listening(False)
                         await self._cancel_partial_transcript_task()
                         self._finish_pending_transcription(event.item_id)
-                        logger.warning("User transcription failed for item %s: %s", event.item_id, event.error)
+                        if PRIVATE_MEMORY_URL:
+                            logger.warning("Private realtime transcription failed")
+                        else:
+                            logger.warning("User transcription failed for item %s: %s", event.item_id, event.error)
                         await self._create_response_when_turn_ready()
 
                     # Handle assistant transcription

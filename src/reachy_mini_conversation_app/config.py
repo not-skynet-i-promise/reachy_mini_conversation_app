@@ -5,7 +5,6 @@ import logging
 from pathlib import Path
 from dataclasses import dataclass
 from urllib.parse import urlsplit, parse_qsl, urlunsplit
-from urllib.request import getproxies, proxy_bypass
 from importlib.resources import files
 
 from dotenv import find_dotenv, load_dotenv
@@ -474,7 +473,6 @@ def get_hf_direct_ws_url() -> str | None:
             or target.username is not None
             or target.query
             or target.fragment
-            or (getproxies() and not proxy_bypass(target.netloc))
         ):
             raise RuntimeError("Private memory requires a direct, unproxied loopback websocket with an explicit port.")
         return PRIVATE_MEMORY_URL

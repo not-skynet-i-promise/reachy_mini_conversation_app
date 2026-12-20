@@ -1,6 +1,7 @@
 import logging
 from typing import Any
 
+from reachy_mini_conversation_app.config import PRIVATE_MEMORY_URL
 from reachy_mini_conversation_app.memory import forget_memory_fact, session_memory_directory
 from reachy_mini_conversation_app.tools.core_tools import Tool, ToolDependencies
 
@@ -13,8 +14,12 @@ class Forget(Tool):
 
     name = "forget"
     description = (
-        "Remove a previously saved fact from long-term memory. Call this when the user asks you to forget something, "
-        "or when saved information becomes obsolete. Match by a specific free-text phrase present in the fact."
+        "Remove one saved fact only when the user asks to forget it. Match a specific phrase from that fact."
+        if PRIVATE_MEMORY_URL
+        else (
+            "Remove a previously saved fact from long-term memory. Call this when the user asks you to forget something, "
+            "or when saved information becomes obsolete. Match by a specific free-text phrase present in the fact."
+        )
     )
     parameters_schema = {
         "type": "object",

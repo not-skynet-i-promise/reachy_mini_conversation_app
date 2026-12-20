@@ -1,6 +1,7 @@
 """Entrypoint for the Reachy Mini conversation app."""
 
 from __future__ import annotations
+import os
 import sys
 import time
 import asyncio
@@ -121,6 +122,11 @@ def run(
             startup_settings = load_startup_settings_into_runtime(instance_path)
         except Exception as e:
             logger.warning("Failed to load startup settings: %s", e)
+
+    if PRIVATE_MEMORY_URL:
+        os.environ.pop("OPENAI_LOG", None)
+        for name in ("openai", "httpx", "websockets"):
+            logging.getLogger(name).setLevel(logging.WARNING)
 
     logger.info(
         "Configured Hugging Face realtime backend, connection mode: %s",

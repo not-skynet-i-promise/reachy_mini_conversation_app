@@ -305,7 +305,7 @@ def _read_profile_tool_names(instance_path: str | Path | None) -> list[str]:
         tool_names = read_profile_default_tool_names(PRIVATE_MEMORY_PROFILE)
         if set(tool_names) != _PRIVATE_TOOLS:
             raise RuntimeError("The private memory profile requires its built-in local tools.")
-        return [*tool_names, *(tool.value for tool in SystemTool)]
+        return tool_names
 
     profile = config.REACHY_MINI_CUSTOM_PROFILE or DEFAULT_PROFILE_NAME
     if profile == PRIVATE_MEMORY_PROFILE:

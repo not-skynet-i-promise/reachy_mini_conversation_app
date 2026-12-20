@@ -8,6 +8,7 @@ import pytest
 
 _EXERCISE_MEMORY = """
 import asyncio
+import logging
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -49,10 +50,26 @@ async def main():
     assert target.mode == 'local' and target.direct_ws_url == 'ws://127.0.0.1:8765/v1/realtime'
     initialize_tools(force=True)
     assert {tool['name'] for tool in get_tool_specs()} == {
-        'camera', 'head_tracking', 'go_to_sleep', 'remember', 'forget', 'task_status', 'task_cancel',
+        'camera', 'head_tracking', 'go_to_sleep', 'remember', 'forget',
     }
+    assert all('only when the user asks' in tool['description'] for tool in get_tool_specs()
+               if tool['name'] in {'remember', 'forget'})
     assert 'error' in await dispatch_tool_call('public_lookup', '{}', deps)
     if phase == 'write':
+        handler = HuggingFaceRealtimeHandler(deps, instance_path=str(instance))
+        handler.client = MagicMock()
+        connect = handler.client.realtime.connect
+        connect.return_value.__aenter__.side_effect = ConnectionError('test transport')
+        try:
+            await handler._run_realtime_session_unlocked()
+        except ConnectionError:
+            pass
+        assert connect.call_args.kwargs['websocket_connection_options'] == {
+            'host': '127.0.0.1', 'port': 8765, 'proxy': None,
+        }
+        logging.basicConfig(level=logging.INFO)
+        error = type('BackendError', (), {'message': marker, 'code': marker})()
+        await handler._handle_realtime_error(error)
         assert marker not in new_session()['instructions']
         result = await dispatch_tool_call('remember', '{"fact": "' + marker + '"}', deps)
         assert result['saved'] == marker
@@ -81,8 +98,6 @@ def _process_env(private_url: str = "", **settings: str) -> dict[str, str]:
         "REACHY_MINI_EXTERNAL_PROFILES_DIRECTORY": "",
         "REACHY_MINI_EXTERNAL_TOOLS_DIRECTORY": "",
         "HF_REALTIME_CONNECTION_MODE": "deployed",
-        "NO_PROXY": "127.0.0.1",
-        "no_proxy": "127.0.0.1",
         **settings,
     }
 
@@ -106,6 +121,7 @@ def test_private_memory_survives_fresh_sessions_and_processes(tmp_path: Path) ->
             timeout=30,
         )
         assert result.returncode == 0, result.stdout + result.stderr
+        assert "synthetic violet planet" not in result.stderr
     assert (tmp_path / "private_memory").stat().st_mode & 0o777 == 0o700
     assert not (tmp_path / "memory.v1.json").exists()
 
