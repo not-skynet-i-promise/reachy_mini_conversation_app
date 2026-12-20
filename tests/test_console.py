@@ -994,7 +994,9 @@ async def standby_rig(monkeypatch):
 
     def factory(_voice):
         index = len(handlers)
-        handler = SimpleNamespace(connection=None, output_queue=asyncio.Queue(), cleanup_error=None)
+        handler = SimpleNamespace(
+            connection=None, output_queue=asyncio.Queue(), cleanup_error=None, received_audio=threading.Event()
+        )
         handler.deps = SimpleNamespace(movement_manager=manager, camera_enabled=False, go_to_sleep=None)
 
         async def startup():
@@ -1014,6 +1016,9 @@ async def standby_rig(monkeypatch):
             order.append(f"shutdown{index}")
 
         async def receive(_frame):
+            # The real handler drops frames until the backend connects.
+            if handler.connection is not None:
+                handler.received_audio.set()
             await asyncio.sleep(0.005)
 
         handler.start_up = startup
@@ -1047,7 +1052,7 @@ async def standby_rig(monkeypatch):
         thread = threading.Thread(target=launch)
         thread.start()
         try:
-            await _wait_until(lambda: handlers[0].receive.called, timeout=5)
+            await _wait_until(handlers[0].received_audio.is_set, timeout=5)
             yield stream, robot, handlers, order, client, thread
         finally:
             stream.close()
@@ -1096,7 +1101,7 @@ async def test_standby_cycle_and_rpc_admission(standby_rig, monkeypatch):
         with pytest.raises(Exception, match="Choose settings"):
             await action
     assert (await asyncio.to_thread(_rpc_call, app, "conversation.wake"))["result"]["status"] == "waking"
-    await _wait_until(lambda: len(handlers) == 2 and handlers[1].receive.called)
+    await _wait_until(lambda: len(handlers) == 2 and handlers[1].received_audio.is_set())
     assert (
         order.index("enable_motors")
         < order.index("wake_up")
@@ -1108,7 +1113,7 @@ async def test_standby_cycle_and_rpc_admission(standby_rig, monkeypatch):
     await _wait_until(lambda: stream._phase == "standby")
     assert order.index("joined1") < order.index("shutdown1") < len(order)
     stream._wake_detector.accept.return_value = True
-    await _wait_until(lambda: len(handlers) == 3 and handlers[2].receive.called)
+    await _wait_until(lambda: len(handlers) == 3 and handlers[2].received_audio.is_set())
 
 
 @pytest.mark.asyncio
