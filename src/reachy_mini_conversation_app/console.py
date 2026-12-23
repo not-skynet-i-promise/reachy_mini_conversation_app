@@ -22,6 +22,7 @@ from reachy_mini.media.media_manager import MediaBackend
 from reachy_mini_conversation_app.config import (
     HF_BACKEND,
     LOCKED_PROFILE,
+    PRIVATE_MEMORY_URL,
     HF_REALTIME_WS_URL_ENV,
     HF_LOCAL_CONNECTION_MODE,
     HF_DEPLOYED_CONNECTION_MODE,
@@ -176,7 +177,7 @@ class LocalStream:
 
     def _dispatch_transcript(self, role: str, text: str, final: bool) -> None:
         """Push a conversation.transcript notification to JSON-RPC clients."""
-        if self._rpc is not None:
+        if self._rpc is not None and not PRIVATE_MEMORY_URL:
             self._rpc.broadcast_threadsafe(
                 "conversation.transcript",
                 {"role": role, "text": text, "final": final},
@@ -407,6 +408,8 @@ class LocalStream:
     @staticmethod
     def _format_backend_error(error: BaseException | str) -> str:
         """Return a compact user-facing backend error string."""
+        if PRIVATE_MEMORY_URL:
+            return "Private backend unavailable" if isinstance(error, str) else type(error).__name__
         if isinstance(error, str):
             return error
         message = str(error).strip()
@@ -675,6 +678,8 @@ class LocalStream:
 
         @rpc.method("conversation.say")  # type: ignore[untyped-decorator]
         async def _rpc_say(params: dict[str, object]) -> dict[str, object]:
+            if PRIVATE_MEMORY_URL:
+                raise JsonRpcError("Private conversations use the robot microphone", reason="private_conversation")
             text = str(params.get("text", "")).strip()
             if not text:
                 raise JsonRpcError("say requires 'text'", reason="invalid_params", code=-32602)
@@ -716,6 +721,8 @@ class LocalStream:
         @rpc.method("backend.config")  # type: ignore[untyped-decorator]
         def _rpc_backend_config(params: dict[str, object]) -> dict[str, object]:
             self._require_live_settings()
+            if PRIVATE_MEMORY_URL:
+                raise JsonRpcError("The private memory backend is locked", reason="backend_locked")
             hf_selection = get_hf_connection_selection()
             hf_mode = str(params.get("hf_mode") or hf_selection.mode).strip().lower()
             if hf_mode == HF_LOCAL_CONNECTION_MODE:
@@ -849,9 +856,9 @@ class LocalStream:
                     self._set_backend_connection_state("disconnected", e)
                     logger.warning(
                         "Backend handler failed to initialize: %s. Retrying in %.1f seconds.",
-                        e,
+                        self._backend_error if PRIVATE_MEMORY_URL else e,
                         self._backend_retry_delay,
-                        exc_info=logger.isEnabledFor(logging.DEBUG),
+                        exc_info=not PRIVATE_MEMORY_URL and logger.isEnabledFor(logging.DEBUG),
                     )
                     await self._sleep_or_restart_requested(self._backend_retry_delay)
                     continue
@@ -891,9 +898,9 @@ class LocalStream:
                 self._set_backend_connection_state("disconnected", e)
                 logger.warning(
                     "Backend failed to start: %s. Settings UI remains available; retrying in %.1f seconds.",
-                    e,
+                    self._backend_error if PRIVATE_MEMORY_URL else e,
                     self._backend_retry_delay,
-                    exc_info=logger.isEnabledFor(logging.DEBUG),
+                    exc_info=not PRIVATE_MEMORY_URL and logger.isEnabledFor(logging.DEBUG),
                 )
             else:
                 if self._stop_event.is_set():
@@ -1080,6 +1087,8 @@ class LocalStream:
             if self._phase != "active" or handler is not self.handler:
                 continue
             if isinstance(handler_output, AdditionalOutputs):
+                if PRIVATE_MEMORY_URL:
+                    continue
                 for msg in handler_output.args:
                     content = msg.get("content", "")
                     if isinstance(content, str):

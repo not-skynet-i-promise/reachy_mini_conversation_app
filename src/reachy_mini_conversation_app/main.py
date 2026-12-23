@@ -1,6 +1,7 @@
 """Entrypoint for the Reachy Mini conversation app."""
 
 from __future__ import annotations
+import os
 import sys
 import time
 import asyncio
@@ -87,6 +88,7 @@ def run(
     # Putting these dependencies here makes the dashboard faster to load when the conversation app is installed
     from reachy_mini_conversation_app.moves import MovementManager
     from reachy_mini_conversation_app.config import (
+        PRIVATE_MEMORY_URL,
         HF_LOCAL_CONNECTION_MODE,
         config,
         set_instance_path,
@@ -99,7 +101,7 @@ def run(
         load_startup_settings_into_runtime,
     )
 
-    logger = setup_logger(args.debug)
+    logger = setup_logger(args.debug and not PRIVATE_MEMORY_URL)
     logger.info("Starting Reachy Mini Conversation App")
     set_instance_path(instance_path)
     startup_settings = StartupSettings()
@@ -120,6 +122,11 @@ def run(
             startup_settings = load_startup_settings_into_runtime(instance_path)
         except Exception as e:
             logger.warning("Failed to load startup settings: %s", e)
+
+    if PRIVATE_MEMORY_URL:
+        os.environ.pop("OPENAI_LOG", None)
+        for name in ("openai", "httpx", "websockets"):
+            logging.getLogger(name).setLevel(logging.WARNING)
 
     logger.info(
         "Configured Hugging Face realtime backend, connection mode: %s",

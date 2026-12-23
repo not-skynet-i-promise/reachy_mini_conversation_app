@@ -10,6 +10,8 @@ from pathlib import Path
 from dataclasses import dataclass
 from collections.abc import Mapping
 
+from reachy_mini_conversation_app.config import PRIVATE_MEMORY_URL, get_hf_direct_ws_url
+
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +19,7 @@ SCHEMA_VERSION = 1
 MAX_FACTS = 60
 MAX_FACT_CHARS = 280
 MEMORY_FILENAME = "memory.v1.json"
+PRIVATE_MEMORY_PROMPT_BYTES = 4096
 
 _STORE_LOCK = threading.Lock()
 
@@ -54,6 +57,20 @@ def memory_path_for_instance(instance_path: str | Path | None = None) -> Path:
     data_home = os.getenv("XDG_DATA_HOME")
     data_root = Path(data_home).expanduser() if data_home else Path.home() / ".local" / "share"
     return data_root / "reachy_mini_conversation_app" / MEMORY_FILENAME
+
+
+def session_memory_directory(instance_path: str | Path | None) -> str | Path | None:
+    """Resolve the store shared by prompt loading and the memory tools."""
+    if not PRIVATE_MEMORY_URL:
+        return instance_path
+
+    get_hf_direct_ws_url()
+    directory = memory_path_for_instance(instance_path).parent / "private_memory"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    metadata = directory.lstat()
+    if directory.is_symlink() or metadata.st_uid != os.geteuid() or metadata.st_mode & 0o077:
+        raise PermissionError("Private memory requires an owner-only directory.")
+    return directory
 
 
 def normalize_memory_text(text: str) -> str:
@@ -198,15 +215,23 @@ def clear_memory_facts(instance_path: str | Path | None = None) -> None:
 
 def format_memory_for_prompt(instance_path: str | Path | None = None) -> str:
     """Return the prompt fragment injected before the session instructions."""
-    facts = list_memory_facts(instance_path)
+    facts = list_memory_facts(session_memory_directory(instance_path))
     if not facts:
         return ""
 
-    bullets = "\n".join(f"- {fact.text}" for fact in facts)
+    bullets = []
+    remaining_bytes = PRIVATE_MEMORY_PROMPT_BYTES
+    for fact in facts:
+        bullet = f"- {fact.text}"
+        if PRIVATE_MEMORY_URL:
+            remaining_bytes -= len(bullet.encode("utf-8")) + 1
+            if remaining_bytes < 0:
+                break
+        bullets.append(bullet)
     return "\n".join(
         [
             "Things you remember about the user (use this context naturally,",
             "do not recite the list verbatim):",
-            bullets,
+            *bullets,
         ]
     )

@@ -28,6 +28,7 @@ from openai.types.realtime.realtime_audio_input_turn_detection_param import Serv
 
 from reachy_mini_conversation_app.tools import core_tools
 from reachy_mini_conversation_app.config import (
+    PRIVATE_MEMORY_URL,
     HF_LOCAL_CONNECTION_MODE,
     config,
     get_default_voice,
@@ -99,6 +100,10 @@ class HFNativeRateAudioPCM(TypedDict):
 def _native_rate_audio_pcm() -> HFNativeRateAudioPCM:
     """Return the Hugging Face native-rate PCM config."""
     return {"type": "audio/pcm", "rate": None}
+
+
+def _backend_error_detail(error: Exception) -> Exception | str:
+    return type(error).__name__ if PRIVATE_MEMORY_URL else error
 
 
 def _build_openai_compatible_client_from_realtime_url(
@@ -269,7 +274,11 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
 
     async def _handle_realtime_error(self, error: Any) -> None:
         """Apply an error only to the client event that it rejects."""
-        msg = getattr(error, "message", str(error) if error else "unknown error")
+        msg = (
+            "Private realtime backend error"
+            if PRIVATE_MEMORY_URL
+            else getattr(error, "message", str(error) if error else "unknown error")
+        )
         code = getattr(error, "code", "") or getattr(error, "type", "")
         rejected_event_id = getattr(error, "event_id", None)
         rejects_pending_create = (
@@ -284,8 +293,13 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
             self._response_started_or_rejected_event.set()
             logger.debug("response.create rejected; worker will retry after active response finishes")
         elif rejects_pending_create:
-            logger.error("response.create rejected [%s]: %s; closing realtime session", code, msg)
+            if PRIVATE_MEMORY_URL:
+                logger.error("response.create rejected; closing private realtime session")
+            else:
+                logger.error("response.create rejected [%s]: %s; closing realtime session", code, msg)
             await self._close_failed_connection()
+        elif PRIVATE_MEMORY_URL:
+            logger.error("Private realtime backend returned an error")
         else:
             logger.error("Realtime error [%s]: %s (raw=%s)", code, msg, error)
 
@@ -398,7 +412,7 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
                 )
                 return f"Voice changed to {resolved_voice}."
             except Exception as e:
-                logger.warning("Failed to update live session for voice change: %s", e)
+                logger.warning("Failed to update live session for voice change: %s", _backend_error_detail(e))
                 return "Voice change failed. Will take effect on next connection."
         return "Voice changed. Will take effect on next connection."
 
@@ -465,7 +479,12 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
                 return
             except ConnectionClosedError as e:
                 # Abrupt close (e.g., "no close frame received or sent") → retry
-                logger.warning("Realtime websocket closed unexpectedly (attempt %d/%d): %s", attempt, max_attempts, e)
+                logger.warning(
+                    "Realtime websocket closed unexpectedly (attempt %d/%d): %s",
+                    attempt,
+                    max_attempts,
+                    _backend_error_detail(e),
+                )
                 if attempt < max_attempts:
                     self.client = await self._build_realtime_client()
                     # exponential backoff with jitter
@@ -543,7 +562,7 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
             await self._safe_response_create()
             logger.info("Queued startup greeting prompt")
         except Exception as e:
-            logger.warning("Failed to queue startup greeting prompt: %s", e)
+            logger.warning("Failed to queue startup greeting prompt: %s", _backend_error_detail(e))
 
     async def _response_sender_loop(self) -> None:
         """Dedicated worker that sends ``response.create()`` calls serially.
@@ -608,7 +627,9 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
                 except Exception as e:
                     self._pending_response_create_event_id = None
                     attempts += 1
-                    logger.warning("response.create send failed (%d/%d): %s", attempts, max_retries, e)
+                    logger.warning(
+                        "response.create send failed (%d/%d): %s", attempts, max_retries, _backend_error_detail(e)
+                    )
                     if attempts >= max_retries:
                         logger.error("response.create send failed repeatedly; closing realtime session")
                         await self._close_failed_connection()
@@ -790,7 +811,7 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
             logger.warning("Connection closed while sending tool result")
             await self._close_failed_connection()
         except Exception:
-            logger.exception("Failed to send tool result; closing realtime session")
+            logger.error("Failed to send tool result; closing realtime session", exc_info=not PRIVATE_MEMORY_URL)
             await self._close_failed_connection()
 
     async def _run_realtime_session(self) -> None:
@@ -816,6 +837,14 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
         connect_kwargs: dict[str, Any] = {}
         if self._realtime_connect_query:
             connect_kwargs["extra_query"] = self._realtime_connect_query
+        if PRIVATE_MEMORY_URL:
+            approved = parse_hf_realtime_url(PRIVATE_MEMORY_URL)
+            # Explicit host and port also prevent cross-origin redirects in websockets.
+            connect_kwargs["websocket_connection_options"] = {
+                "host": approved.host,
+                "port": approved.port,
+                "proxy": None,
+            }
         async with self.client.realtime.connect(**connect_kwargs) as conn:
             if self._shutting_down:
                 return
@@ -828,7 +857,7 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
                     self.get_current_voice(),
                 )
             except Exception:
-                logger.exception("Realtime session.update failed; aborting startup")
+                logger.error("Realtime session.update failed; aborting startup", exc_info=not PRIVATE_MEMORY_URL)
                 raise
             if self._shutting_down:
                 return
@@ -958,7 +987,10 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
                         self.deps.movement_manager.set_listening(False)
                         await self._cancel_partial_transcript_task()
                         self._finish_pending_transcription(event.item_id)
-                        logger.warning("User transcription failed for item %s: %s", event.item_id, event.error)
+                        if PRIVATE_MEMORY_URL:
+                            logger.warning("Private realtime transcription failed")
+                        else:
+                            logger.warning("User transcription failed for item %s: %s", event.item_id, event.error)
                         await self._create_response_when_turn_ready()
 
                     # Handle assistant transcription
@@ -992,19 +1024,12 @@ class HuggingFaceRealtimeHandler(ConversationHandler):
                         args_json_str = getattr(event, "arguments", None)
                         call_id: str = str(getattr(event, "call_id", uuid.uuid4()))
 
-                        logger.info(
-                            "Tool call received — tool_name=%r, call_id=%s, args=%s",
-                            tool_name,
-                            call_id,
-                            args_json_str,
-                        )
+                        logger.info("Tool call received — tool_name=%r, call_id=%s", tool_name, call_id)
 
                         if not isinstance(tool_name, str) or not isinstance(args_json_str, str):
                             logger.error(
-                                "Invalid tool call: tool_name=%s (type=%s), args=%s (type=%s), call_id=%s",
-                                tool_name,
+                                "Invalid tool call: name type=%s, arguments type=%s, call_id=%s",
                                 type(tool_name).__name__,
-                                args_json_str,
                                 type(args_json_str).__name__,
                                 call_id,
                             )

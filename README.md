@@ -230,6 +230,17 @@ Every bundled profile enables `head_tracking` by default; users can still disabl
 > [!NOTE]
 > `remember`/`forget` facts are stored in `memory.v1.json` inside the app's instance data directory (`~/.local/share/reachy_mini_conversation_app/` by default, or the instance path used by the desktop launcher). `forget` only removes facts matched by query. To reset all remembered facts, delete this file.
 
+Set `REACHY_MINI_PRIVATE_MEMORY_URL` in the app's process environment before
+launch to use the locked private memory profile. Point it at the approved local
+speech backend through a loopback websocket, for example
+`ws://127.0.0.1:8765/v1/realtime`. The profile uses only its built-in local tools.
+Facts are stored in the owner-only `private_memory/` directory under the app
+instance. Each new session includes the newest facts within a 4 KiB prompt
+limit. Speak through the robot microphone. Private mode suppresses app
+transcript logs and disables transcript notifications and text input over RPC.
+Verify the local backend's logging before private use.
+Restart with the variable unset to return to the ordinary profile.
+
 ## Creating and adding tools
 
 Tools can run locally as Python code or remotely in an MCP-compatible Hugging Face Space. Keep robot, camera, and local-data operations in local tools. A Space is a better fit for shareable, stateless services such as search and external API lookups.
